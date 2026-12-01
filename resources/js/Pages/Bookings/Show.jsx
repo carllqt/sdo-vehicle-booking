@@ -1,186 +1,234 @@
-import DangerButton from '@/Components/DangerButton';
-import InputError from '@/Components/InputError';
-import InputLabel from '@/Components/InputLabel';
-import PrimaryButton from '@/Components/PrimaryButton';
-import SecondaryButton from '@/Components/SecondaryButton';
-import StatusBadge, { formatDateTime } from '@/Components/StatusBadge';
+import BookingActions from '@/Components/BookingActions';
+import Icon from '@/Components/Icon';
+import StatusBadge, { formatDate, formatDateTime, formatDuration, formatTime } from '@/Components/StatusBadge';
+import { Avatar, Card, CardHeader, PageHeader } from '@/Components/UI';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 
-function Row({ label, children }) {
+function Detail({ icon, label, children }) {
     return (
-        <div className="grid grid-cols-3 gap-4 py-3">
-            <dt className="text-sm font-medium text-gray-500">{label}</dt>
-            <dd className="col-span-2 whitespace-pre-line text-sm text-gray-900">
-                {children || <span className="text-gray-400">—</span>}
-            </dd>
+        <div className="flex gap-3">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+                <Icon name={icon} className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+                <dt className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</dt>
+                <dd className="mt-0.5 whitespace-pre-line text-sm text-gray-900">
+                    {children || <span className="text-gray-400">—</span>}
+                </dd>
+            </div>
         </div>
     );
 }
 
-function AdminActions({ booking, vehicles }) {
-    const approveForm = useForm({ vehicle_id: '', admin_remarks: '' });
-    const rejectForm = useForm({ admin_remarks: '' });
-
-    if (booking.status === 'approved') {
-        return (
-            <div className="bg-white p-6 shadow-sm sm:rounded-lg">
-                <PrimaryButton
-                    onClick={() => {
-                        if (confirm('Mark this trip as completed?')) {
-                            router.patch(route('bookings.complete', booking.id), {}, { preserveScroll: true });
-                        }
-                    }}
-                >
-                    Mark as Completed
-                </PrimaryButton>
-            </div>
-        );
+function Timeline({ booking }) {
+    const reviewed = ['approved', 'rejected', 'completed'].includes(booking.status);
+    const steps = [
+        { icon: 'document', title: 'Request filed', time: booking.created_at, state: 'done' },
+        booking.status === 'cancelled'
+            ? { icon: 'ban', title: 'Cancelled by requester', time: booking.updated_at, state: 'muted' }
+            : booking.status === 'rejected'
+              ? { icon: 'xCircle', title: `Rejected by ${booking.approver?.name ?? 'Motorpool'}`, time: booking.approved_at, state: 'bad' }
+              : {
+                    icon: 'check',
+                    title: reviewed ? `Approved by ${booking.approver?.name ?? 'Motorpool'}` : 'Waiting for Motorpool approval',
+                    time: reviewed ? booking.approved_at : null,
+                    state: reviewed ? 'done' : 'current',
+                },
+    ];
+    if (!['cancelled', 'rejected'].includes(booking.status)) {
+        steps.push({
+            icon: 'checkBadge',
+            title: booking.status === 'completed' ? 'Trip completed' : 'Trip completion',
+            time: booking.status === 'completed' ? booking.updated_at : null,
+            state: booking.status === 'completed' ? 'done' : booking.status === 'approved' ? 'current' : 'todo',
+        });
     }
 
-    if (booking.status !== 'pending') return null;
-
-    const selected = vehicles.find((v) => String(v.id) === String(approveForm.data.vehicle_id));
+    const tone = {
+        done: 'bg-emerald-600 text-white',
+        current: 'bg-amber-100 text-amber-700 ring-4 ring-amber-50',
+        bad: 'bg-red-600 text-white',
+        muted: 'bg-slate-400 text-white',
+        todo: 'bg-slate-100 text-slate-400',
+    };
 
     return (
-        <div className="grid gap-6 md:grid-cols-2">
-            <form
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    approveForm.patch(route('bookings.approve', booking.id), { preserveScroll: true });
-                }}
-                className="space-y-4 bg-white p-6 shadow-sm sm:rounded-lg"
-            >
-                <h3 className="font-semibold text-gray-800">Approve &amp; assign vehicle</h3>
-                <div>
-                    <InputLabel htmlFor="vehicle_id" value="Vehicle" />
-                    <select
-                        id="vehicle_id"
-                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                        value={approveForm.data.vehicle_id}
-                        onChange={(e) => approveForm.setData('vehicle_id', e.target.value)}
-                        required
-                    >
-                        <option value="">Select a vehicle…</option>
-                        {vehicles.map((v) => (
-                            <option key={v.id} value={v.id}>
-                                {v.label}
-                                {v.busy ? ' — already booked' : ''}
-                            </option>
-                        ))}
-                    </select>
-                    {selected?.busy && (
-                        <p className="mt-2 text-sm text-yellow-700">
-                            This vehicle already has an approved trip in this time window.
-                        </p>
-                    )}
-                    <InputError message={approveForm.errors.vehicle_id} className="mt-2" />
-                </div>
-                <div>
-                    <InputLabel htmlFor="approve_remarks" value="Remarks (optional)" />
-                    <textarea
-                        id="approve_remarks"
-                        rows={2}
-                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                        value={approveForm.data.admin_remarks}
-                        onChange={(e) => approveForm.setData('admin_remarks', e.target.value)}
-                    />
-                </div>
-                <PrimaryButton disabled={approveForm.processing}>Approve</PrimaryButton>
-            </form>
-
-            <form
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    rejectForm.patch(route('bookings.reject', booking.id), { preserveScroll: true });
-                }}
-                className="space-y-4 bg-white p-6 shadow-sm sm:rounded-lg"
-            >
-                <h3 className="font-semibold text-gray-800">Reject request</h3>
-                <div>
-                    <InputLabel htmlFor="reject_remarks" value="Reason" />
-                    <textarea
-                        id="reject_remarks"
-                        rows={4}
-                        className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500"
-                        value={rejectForm.data.admin_remarks}
-                        onChange={(e) => rejectForm.setData('admin_remarks', e.target.value)}
-                        required
-                    />
-                    <InputError message={rejectForm.errors.admin_remarks} className="mt-2" />
-                </div>
-                <DangerButton disabled={rejectForm.processing}>Reject</DangerButton>
-            </form>
-        </div>
+        <ol className="relative space-y-6 p-5">
+            {steps.map((s, i) => (
+                <li key={i} className="relative flex gap-3">
+                    {i < steps.length - 1 && <span className="absolute left-4 top-9 h-[calc(100%-0.5rem)] w-px bg-gray-200" />}
+                    <span className={'relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ' + tone[s.state]}>
+                        <Icon name={s.icon} className="h-4 w-4" strokeWidth={2} />
+                    </span>
+                    <div className="pt-1">
+                        <div className={'text-sm font-medium ' + (s.state === 'todo' ? 'text-gray-400' : 'text-gray-900')}>
+                            {s.title}
+                        </div>
+                        {s.time && <div className="text-xs text-gray-500">{formatDateTime(s.time)}</div>}
+                    </div>
+                </li>
+            ))}
+        </ol>
     );
 }
 
 export default function Show({ booking, vehicles, can }) {
+    const { auth } = usePage().props;
+    const hasActions =
+        (can.manage && ['pending', 'approved'].includes(booking.status)) || (can.cancel && booking.status === 'pending');
+
     return (
-        <AuthenticatedLayout
-            header={
-                <div className="flex items-center justify-between">
-                    <h2 className="text-xl font-semibold leading-tight text-gray-800">
-                        Trip Request #{booking.id}
-                    </h2>
-                    <StatusBadge status={booking.status} />
-                </div>
-            }
-        >
+        <AuthenticatedLayout>
             <Head title={`Trip Request #${booking.id}`} />
 
-            <div className="py-12">
-                <div className="mx-auto max-w-4xl space-y-6 sm:px-6 lg:px-8">
-                    <div className="bg-white p-6 shadow-sm sm:rounded-lg">
-                        <dl className="divide-y divide-gray-100">
-                            <Row label="Requested by">
-                                {booking.user?.name}
-                                {booking.user?.position && `, ${booking.user.position}`}
-                                {booking.user?.office && ` — ${booking.user.office}`}
-                            </Row>
-                            <Row label="Purpose">{booking.purpose}</Row>
-                            <Row label="Destination">{booking.destination}</Row>
-                            <Row label="Departure">{formatDateTime(booking.departure_at)}</Row>
-                            <Row label="Expected return">{formatDateTime(booking.return_at)}</Row>
-                            <Row label="Passengers">
-                                {`${booking.passenger_count}`}
-                                {booking.passengers && `\n${booking.passengers}`}
-                            </Row>
-                            <Row label="Vehicle">
-                                {booking.vehicle &&
-                                    `${booking.vehicle.name} (${booking.vehicle.plate_number})`}
-                            </Row>
-                            <Row label="Motorpool remarks">{booking.admin_remarks}</Row>
-                            {booking.approver && (
-                                <Row label="Acted on by">
-                                    {booking.approver.name} · {formatDateTime(booking.approved_at)}
-                                </Row>
-                            )}
-                            <Row label="Filed on">{formatDateTime(booking.created_at)}</Row>
-                        </dl>
+            <div className="py-8">
+                <div className="mx-auto max-w-6xl space-y-6 px-4 sm:px-6 lg:px-8">
+                    <PageHeader
+                        back={route('bookings.index')}
+                        title={booking.destination}
+                        subtitle={`${booking.reference} · filed ${formatDateTime(booking.created_at)}`}
+                        actions={<StatusBadge status={booking.status} size="lg" />}
+                    />
 
-                        <div className="mt-6 flex items-center justify-between">
-                            <Link
-                                href={route('bookings.index')}
-                                className="text-sm text-gray-600 underline hover:text-gray-900"
-                            >
-                                ← Back to list
-                            </Link>
-                            {can.cancel && (
-                                <SecondaryButton
-                                    onClick={() => {
-                                        if (confirm('Cancel this trip request?')) {
-                                            router.patch(route('bookings.cancel', booking.id), {}, { preserveScroll: true });
-                                        }
-                                    }}
+                    {/* Action bar */}
+                    {hasActions && (
+                        <div
+                            className={
+                                'flex flex-col gap-4 rounded-2xl border p-5 sm:flex-row sm:items-center sm:justify-between ' +
+                                (booking.status === 'pending' ? 'border-amber-200 bg-amber-50' : 'border-blue-200 bg-blue-50')
+                            }
+                        >
+                            <div className="flex items-center gap-3">
+                                <span
+                                    className={
+                                        'inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full ' +
+                                        (booking.status === 'pending' ? 'bg-amber-100 text-amber-700' : 'bg-blue-100 text-blue-700')
+                                    }
                                 >
-                                    Cancel Request
-                                </SecondaryButton>
-                            )}
+                                    <Icon name={booking.status === 'pending' ? 'clock' : 'truck'} className="h-5 w-5" />
+                                </span>
+                                <div>
+                                    <div className="font-semibold text-gray-900">
+                                        {booking.status === 'pending'
+                                            ? can.manage
+                                                ? 'This request needs your decision'
+                                                : 'Waiting for Motorpool approval'
+                                            : 'Trip is approved and scheduled'}
+                                    </div>
+                                    <div className="text-sm text-gray-600">
+                                        {booking.status === 'pending'
+                                            ? can.manage
+                                                ? 'Approve it with a vehicle, or reject it with a reason.'
+                                                : 'You can still cancel while it is pending.'
+                                            : 'Mark it completed once the vehicle is back.'}
+                                    </div>
+                                </div>
+                            </div>
+                            <BookingActions
+                                booking={booking}
+                                vehicles={vehicles}
+                                isAdmin={can.manage}
+                                canCancel={can.cancel}
+                            />
+                        </div>
+                    )}
+
+                    {booking.admin_remarks && (
+                        <div
+                            className={
+                                'flex gap-3 rounded-2xl border p-4 text-sm ' +
+                                (booking.status === 'rejected'
+                                    ? 'border-red-200 bg-red-50 text-red-800'
+                                    : 'border-emerald-200 bg-emerald-50 text-emerald-800')
+                            }
+                        >
+                            <Icon name="chat" className="mt-0.5 h-5 w-5 shrink-0" />
+                            <div>
+                                <div className="font-semibold">Motorpool remarks</div>
+                                <div className="mt-0.5 whitespace-pre-line">{booking.admin_remarks}</div>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="grid gap-6 lg:grid-cols-3">
+                        <div className="space-y-6 lg:col-span-2">
+                            <Card>
+                                <CardHeader icon="document" title="Trip details" />
+                                <dl className="grid gap-5 p-5 sm:grid-cols-2">
+                                    <Detail icon="document" label="Purpose">
+                                        {booking.purpose}
+                                    </Detail>
+                                    <Detail icon="pin" label="Destination">
+                                        {booking.destination}
+                                    </Detail>
+                                    <Detail icon="calendar" label="Departure">
+                                        {formatDate(booking.departure_at)}
+                                        <span className="block text-gray-500">{formatTime(booking.departure_at)}</span>
+                                    </Detail>
+                                    <Detail icon="clock" label="Expected return">
+                                        {formatDate(booking.return_at)}
+                                        <span className="block text-gray-500">
+                                            {formatTime(booking.return_at)} · {formatDuration(booking.departure_at, booking.return_at)}
+                                        </span>
+                                    </Detail>
+                                    <Detail icon="users" label="Passengers">
+                                        {booking.passenger_count} {booking.passenger_count > 1 ? 'persons' : 'person'}
+                                        {booking.passengers && (
+                                            <span className="mt-1 block text-gray-600">{booking.passengers}</span>
+                                        )}
+                                    </Detail>
+                                    <Detail icon="truck" label="Assigned vehicle">
+                                        {booking.vehicle ? (
+                                            <>
+                                                {booking.vehicle.name}
+                                                <span className="block text-gray-500">
+                                                    {booking.vehicle.plate_number} · {booking.vehicle.capacity} seats
+                                                </span>
+                                            </>
+                                        ) : (
+                                            <span className="italic text-gray-400">Not yet assigned</span>
+                                        )}
+                                    </Detail>
+                                </dl>
+                            </Card>
+                        </div>
+
+                        <div className="space-y-6">
+                            <Card>
+                                <CardHeader icon="user" title="Requested by" />
+                                <div className="flex items-center gap-3 p-5">
+                                    <Avatar name={booking.requester_name} className="h-11 w-11 text-sm" />
+                                    <div className="min-w-0">
+                                        <div className="truncate font-semibold text-gray-900">{booking.requester_name}</div>
+                                        {booking.requester_position && (
+                                            <div className="truncate text-sm text-gray-600">{booking.requester_position}</div>
+                                        )}
+                                        {booking.requester_office && (
+                                            <div className="flex items-center gap-1 truncate text-xs text-gray-500">
+                                                <Icon name="building" className="h-3.5 w-3.5" />
+                                                {booking.requester_office}
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                                {booking.requester_contact && (
+                                    <a
+                                        href={`tel:${booking.requester_contact.replace(/\s/g, '')}`}
+                                        className="flex items-center gap-2 border-t border-gray-100 px-5 py-3 text-sm font-medium text-blue-600 hover:bg-blue-50/50"
+                                    >
+                                        <Icon name="chat" className="h-4 w-4" />
+                                        {booking.requester_contact}
+                                    </a>
+                                )}
+                            </Card>
+
+                            <Card>
+                                <CardHeader icon="clock" title="Progress" />
+                                <Timeline booking={booking} />
+                            </Card>
                         </div>
                     </div>
-
-                    {can.manage && <AdminActions booking={booking} vehicles={vehicles} />}
                 </div>
             </div>
         </AuthenticatedLayout>

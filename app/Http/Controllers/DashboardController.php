@@ -28,16 +28,36 @@ class DashboardController extends Controller
         }
 
         $upcoming = $scope()
-            ->with(['user:id,name', 'vehicle:id,name,plate_number'])
+            ->with('vehicle:id,name,plate_number')
             ->whereIn('status', ['pending', 'approved'])
             ->where('return_at', '>=', now())
             ->orderBy('departure_at')
             ->limit(8)
             ->get();
 
+        $fleet = [];
+        if ($user->isAdmin()) {
+            $onTrip = Booking::overlapping(now(), now()->addMinute())->pluck('vehicle_id')->filter()->all();
+            $nextTrips = Booking::where('status', 'approved')->where('departure_at', '>', now())
+                ->orderBy('departure_at')->get(['vehicle_id', 'departure_at'])
+                ->unique('vehicle_id')->keyBy('vehicle_id');
+
+            $fleet = Vehicle::orderBy('name')->get()->map(fn (Vehicle $v) => [
+                'id' => $v->id,
+                'name' => $v->name,
+                'plate_number' => $v->plate_number,
+                'type' => $v->type,
+                'capacity' => $v->capacity,
+                'status' => $v->status,
+                'on_trip' => in_array($v->id, $onTrip),
+                'next_trip' => $nextTrips->get($v->id)?->departure_at?->format('Y-m-d H:i'),
+            ]);
+        }
+
         return Inertia::render('Dashboard', [
             'stats' => $stats,
             'upcoming' => $upcoming,
+            'fleet' => $fleet,
         ]);
     }
 }

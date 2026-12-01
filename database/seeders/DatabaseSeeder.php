@@ -2,7 +2,6 @@
 
 namespace Database\Seeders;
 
-use App\Models\Booking;
 use App\Models\User;
 use App\Models\Vehicle;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
@@ -24,20 +23,22 @@ class DatabaseSeeder extends Seeder
             'role' => 'admin',
             'office' => 'Administrative Services',
             'position' => 'Administrative Officer',
+            'password' => bcrypt('123'),
         ]);
 
-        $employee = User::factory()->create([
+        User::factory()->create([
             'name' => 'Sample Employee',
             'email' => 'employee@sdoilagan.test',
             'role' => 'employee',
             'office' => 'Curriculum Implementation Division',
             'position' => 'Education Program Supervisor',
+            'password' => bcrypt('123'),
         ]);
 
         Vehicle::create(['name' => 'Toyota Hiace', 'plate_number' => 'SAA-1001', 'type' => 'Van', 'capacity' => 15]);
         Vehicle::create(['name' => 'Toyota Innova', 'plate_number' => 'SAA-1002', 'type' => 'SUV', 'capacity' => 7]);
         Vehicle::create(['name' => 'Mitsubishi Strada', 'plate_number' => 'SAA-1003', 'type' => 'Pickup', 'capacity' => 5]);
 
-        Booking::factory()->count(2)->create(['user_id' => $employee->id]);
+        $this->call(BookingSeeder::class);
     }
 }

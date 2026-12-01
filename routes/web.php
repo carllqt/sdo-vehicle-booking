@@ -2,20 +2,20 @@
 
 use App\Http\Controllers\Admin\VehicleController;
 use App\Http\Controllers\BookingController;
+use App\Http\Controllers\CalendarController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ProfileController;
-use Illuminate\Foundation\Application;
+use App\Http\Controllers\TripRequestController;
 use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
 
-Route::get('/', function () {
-    return Inertia::render('Welcome', [
-        'canLogin' => Route::has('login'),
-        'canRegister' => Route::has('register'),
-        'laravelVersion' => Application::VERSION,
-        'phpVersion' => PHP_VERSION,
-    ]);
-});
+// Public (office network): anyone can file a trip request and see the schedule.
+Route::get('/', [TripRequestController::class, 'create'])->name('request.create');
+Route::post('/request', [TripRequestController::class, 'store'])
+    ->middleware('throttle:10,1')->name('request.store');
+Route::patch('/request/{reference}/cancel', [TripRequestController::class, 'cancel'])
+    ->middleware('throttle:10,1')->name('request.cancel');
+Route::get('/calendar/events', CalendarController::class)
+    ->middleware('throttle:120,1')->name('calendar.events');
 
 Route::get('/dashboard', DashboardController::class)
     ->middleware(['auth', 'verified'])->name('dashboard');
@@ -25,10 +25,8 @@ Route::middleware('auth')->group(function () {
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
-    // Trip requests (employees file, admins manage)
+    // Trip requests are filed on the public form; this is the management side.
     Route::get('/bookings', [BookingController::class, 'index'])->name('bookings.index');
-    Route::get('/bookings/create', [BookingController::class, 'create'])->name('bookings.create');
-    Route::post('/bookings', [BookingController::class, 'store'])->name('bookings.store');
     Route::get('/bookings/{booking}', [BookingController::class, 'show'])->name('bookings.show');
     Route::patch('/bookings/{booking}/cancel', [BookingController::class, 'cancel'])->name('bookings.cancel');
 

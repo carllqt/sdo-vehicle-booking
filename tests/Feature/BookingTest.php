@@ -14,41 +14,104 @@ function employee(): User
     return User::factory()->create(['role' => 'employee']);
 }
 
-it('lets an employee file a trip request', function () {
-    $user = employee();
+function tripRequest(array $overrides = []): array
+{
     $departure = now()->addDays(3)->setTime(8, 0);
 
-    $this->actingAs($user)
-        ->post(route('bookings.store'), [
-            'purpose' => 'School monitoring',
-            'destination' => 'Ilagan East District',
-            'passenger_count' => 3,
-            'departure_at' => $departure->format('Y-m-d\TH:i'),
-            'return_at' => $departure->copy()->addHours(6)->format('Y-m-d\TH:i'),
-        ])
-        ->assertRedirect()
-        ->assertSessionHasNoErrors();
+    return array_merge([
+        'requester_name' => 'Juan Dela Cruz',
+        'requester_office' => 'Curriculum Implementation Division',
+        'requester_position' => 'Education Program Supervisor',
+        'requester_contact' => '09171234567',
+        'purpose' => 'School monitoring',
+        'destination' => 'Ilagan East District',
+        'passenger_count' => 3,
+        'departure_at' => $departure->format('Y-m-d\TH:i'),
+        'return_at' => $departure->copy()->addHours(6)->format('Y-m-d\TH:i'),
+    ], $overrides);
+}
+
+it('shows the public request page without logging in', function () {
+    $this->get(route('request.create'))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->component('TripRequest')->where('lookup', null));
+});
+
+it('lets anyone file a trip request without logging in', function () {
+    $response = $this->post(route('request.store'), tripRequest());
 
     $booking = Booking::sole();
-    expect($booking->user_id)->toBe($user->id)
+    $response->assertRedirect(route('request.create', ['ref' => $booking->reference, 'submitted' => 1]));
+
+    expect($booking->user_id)->toBeNull()
+        ->and($booking->requester_name)->toBe('Juan Dela Cruz')
         ->and($booking->status)->toBe('pending')
-        ->and($booking->vehicle_id)->toBeNull();
+        ->and($booking->reference)->toMatch('/^TR-[2-9A-HJ-NP-Z]{6}$/');
+});
+
+it('requires the requester name and office', function () {
+    $this->post(route('request.store'), tripRequest(['requester_name' => '', 'requester_office' => '']))
+        ->assertSessionHasErrors(['requester_name', 'requester_office']);
+
+    expect(Booking::count())->toBe(0);
 });
 
 it('rejects a trip whose return is before departure', function () {
     $departure = now()->addDays(3);
 
-    $this->actingAs(employee())
-        ->post(route('bookings.store'), [
-            'purpose' => 'Meeting',
-            'destination' => 'Cauayan',
-            'passenger_count' => 1,
-            'departure_at' => $departure->format('Y-m-d\TH:i'),
-            'return_at' => $departure->copy()->subHour()->format('Y-m-d\TH:i'),
-        ])
-        ->assertSessionHasErrors('return_at');
+    $this->post(route('request.store'), tripRequest([
+        'departure_at' => $departure->format('Y-m-d\TH:i'),
+        'return_at' => $departure->copy()->subHour()->format('Y-m-d\TH:i'),
+    ]))->assertSessionHasErrors('return_at');
 
     expect(Booking::count())->toBe(0);
+});
+
+it('silently drops submissions that fill the honeypot field', function () {
+    $this->post(route('request.store'), tripRequest(['website' => 'http://spam.example']))
+        ->assertRedirect(route('request.create'));
+
+    expect(Booking::count())->toBe(0);
+});
+
+it('looks up a request by its reference code', function () {
+    $booking = Booking::factory()->create(['destination' => 'Tumauini']);
+
+    $this->get(route('request.create', ['ref' => strtolower($booking->reference)]))
+        ->assertInertia(fn ($page) => $page
+            ->where('lookup.reference', $booking->reference)
+            ->where('lookup.destination', 'Tumauini')
+            ->where('lookup.status', 'pending'));
+
+    $this->get(route('request.create', ['ref' => 'TR-NOPE99']))
+        ->assertInertia(fn ($page) => $page->where('lookup.not_found', 'TR-NOPE99'));
+});
+
+it('lets the requester cancel a pending request with its reference code', function () {
+    $pending = Booking::factory()->create();
+    $approved = Booking::factory()->create(['status' => 'approved']);
+
+    $this->patch(route('request.cancel', $pending->reference));
+    $this->patch(route('request.cancel', $approved->reference));
+
+    expect($pending->refresh()->status)->toBe('cancelled')
+        ->and($approved->refresh()->status)->toBe('approved');
+});
+
+it('serves calendar events publicly without requester names', function () {
+    $start = now()->addDays(2)->setTime(8, 0);
+    Booking::factory()->create(['status' => 'approved', 'departure_at' => $start, 'return_at' => $start->copy()->addHours(8)]);
+    Booking::factory()->create(['status' => 'rejected', 'departure_at' => $start, 'return_at' => $start->copy()->addHours(8)]);
+
+    $range = ['start' => now()->toDateString(), 'end' => now()->addDays(30)->toDateString()];
+
+    $public = $this->getJson(route('calendar.events', $range))->assertOk()->json();
+    expect($public)->toHaveCount(1)
+        ->and($public[0])->not->toHaveKey('requester')
+        ->and($public[0])->not->toHaveKey('url');
+
+    $forAdmin = $this->actingAs(admin())->getJson(route('calendar.events', $range))->json();
+    expect($forAdmin[0])->toHaveKeys(['requester', 'url']);
 });
 
 it('lets an admin approve a request and assign a vehicle', function () {
@@ -228,4 +291,41 @@ it('will not delete a vehicle that has trip records', function () {
 it('renders the dashboard for both roles', function () {
     $this->actingAs(employee())->get(route('dashboard'))->assertOk();
     $this->actingAs(admin())->get(route('dashboard'))->assertOk();
+});
+
+it('lists trip requests for the admin with busy vehicles flagged on pending rows', function () {
+    $vehicle = Vehicle::factory()->create();
+    $start = now()->addDays(4)->setTime(8, 0);
+
+    Booking::factory()->create([
+        'vehicle_id' => $vehicle->id,
+        'status' => 'approved',
+        'departure_at' => $start,
+        'return_at' => $start->copy()->addHours(8),
+        'destination' => 'Cauayan City',
+    ]);
+    $pending = Booking::factory()->create([
+        'departure_at' => $start->copy()->addHours(2),
+        'return_at' => $start->copy()->addHours(5),
+        'destination' => 'Tumauini',
+    ]);
+
+    $this->actingAs(admin())
+        ->get(route('bookings.index'))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Bookings/Index')
+            ->where('counts.pending', 1)
+            ->where('bookings.data.0.id', $pending->id) // pending rows come first
+            ->where('bookings.data.0.busy_vehicle_ids', [$vehicle->id])
+            ->has('vehicles', 1));
+});
+
+it('searches trip requests by destination', function () {
+    Booking::factory()->create(['destination' => 'Tumauini']);
+    Booking::factory()->create(['destination' => 'Cauayan City']);
+
+    $this->actingAs(admin())
+        ->get(route('bookings.index', ['q' => 'tumau']))
+        ->assertInertia(fn ($page) => $page->has('bookings.data', 1)->where('bookings.data.0.destination', 'Tumauini'));
 });

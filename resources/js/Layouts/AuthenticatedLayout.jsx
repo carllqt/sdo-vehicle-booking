@@ -1,6 +1,7 @@
 import ApplicationLogo from '@/Components/ApplicationLogo';
 import Dropdown from '@/Components/Dropdown';
 import FlashMessage from '@/Components/FlashMessage';
+import Icon from '@/Components/Icon';
 import NavLink from '@/Components/NavLink';
 import ResponsiveNavLink from '@/Components/ResponsiveNavLink';
 import { Link, usePage } from '@inertiajs/react';
@@ -13,14 +14,14 @@ export default function AuthenticatedLayout({ header, children }) {
         useState(false);
 
     return (
-        <div className="min-h-screen bg-gray-100">
-            <nav className="border-b border-gray-100 bg-white">
+        <div className="min-h-screen bg-slate-50">
+            <nav className="sticky top-0 z-30 border-b border-gray-200 bg-white/90 backdrop-blur">
                 <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
                     <div className="flex h-16 justify-between">
                         <div className="flex">
                             <div className="flex shrink-0 items-center">
-                                <Link href="/">
-                                    <ApplicationLogo className="block h-9 w-auto fill-current text-gray-800" />
+                                <Link href={route('dashboard')}>
+                                    <ApplicationLogo showText />
                                 </Link>
                             </div>
 
@@ -29,12 +30,14 @@ export default function AuthenticatedLayout({ header, children }) {
                                     href={route('dashboard')}
                                     active={route().current('dashboard')}
                                 >
+                                    <Icon name="home" className="me-2 h-4 w-4" />
                                     Dashboard
                                 </NavLink>
                                 <NavLink
                                     href={route('bookings.index')}
                                     active={route().current('bookings.*')}
                                 >
+                                    <Icon name="clipboard" className="me-2 h-4 w-4" />
                                     {isAdmin ? 'Trip Requests' : 'My Trips'}
                                 </NavLink>
                                 {isAdmin && (
@@ -42,6 +45,7 @@ export default function AuthenticatedLayout({ header, children }) {
                                         href={route('vehicles.index')}
                                         active={route().current('vehicles.*')}
                                     >
+                                        <Icon name="truck" className="me-2 h-4 w-4" />
                                         Vehicles
                                     </NavLink>
                                 )}
@@ -57,7 +61,19 @@ export default function AuthenticatedLayout({ header, children }) {
                                                 type="button"
                                                 className="inline-flex items-center rounded-md border border-transparent bg-white px-3 py-2 text-sm font-medium leading-4 text-gray-500 transition duration-150 ease-in-out hover:text-gray-700 focus:outline-none"
                                             >
-                                                {user.name}
+                                                <span className="me-2 inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-100 text-xs font-semibold text-blue-700">
+                                                    {user.name
+                                                        .split(' ')
+                                                        .map((p) => p[0])
+                                                        .slice(0, 2)
+                                                        .join('')}
+                                                </span>
+                                                <span className="text-start">
+                                                    <span className="block text-gray-800">{user.name}</span>
+                                                    <span className="block text-xs font-normal text-gray-500">
+                                                        {user.position || (isAdmin ? 'Administrator' : 'Employee')}
+                                                    </span>
+                                                </span>
 
                                                 <svg
                                                     className="-me-0.5 ms-2 h-4 w-4"
@@ -192,7 +208,7 @@ export default function AuthenticatedLayout({ header, children }) {
             </nav>
 
             {header && (
-                <header className="bg-white shadow">
+                <header className="border-b border-gray-200 bg-white">
                     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
                         {header}
                     </div>

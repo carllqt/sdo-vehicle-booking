@@ -18,42 +18,59 @@ class BookingController extends Controller
     {
         $user = $request->user();
         $status = $request->query('status');
+        $search = trim((string) $request->query('q', ''));
 
-        $bookings = Booking::query()
-            ->with(['user:id,name,office', 'vehicle:id,name,plate_number'])
-            ->when(! $user->isAdmin(), fn ($q) => $q->where('user_id', $user->id))
+        $visible = fn () => Booking::query()
+            ->when(! $user->isAdmin(), fn ($q) => $q->where('user_id', $user->id));
+
+        $bookings = $visible()
+            ->with('vehicle:id,name,plate_number')
             ->when(in_array($status, Booking::STATUSES, true), fn ($q) => $q->where('status', $status))
+            ->when($search !== '', fn ($q) => $q->where(function ($q) use ($search) {
+                $q->where('destination', 'like', "%{$search}%")
+                    ->orWhere('purpose', 'like', "%{$search}%")
+                    ->orWhere('requester_name', 'like', "%{$search}%")
+                    ->orWhere('requester_office', 'like', "%{$search}%")
+                    ->orWhere('reference', 'like', "%{$search}%");
+            }))
+            // Pending first so the admin sees what needs action, then by departure.
+            ->orderByRaw("case when status = 'pending' then 0 else 1 end")
             ->orderByDesc('departure_at')
             ->paginate(15)
             ->withQueryString();
 
+        if ($user->isAdmin()) {
+            $bookings->getCollection()->each(function (Booking $b) {
+                if ($b->status === 'pending') {
+                    $b->setAttribute('busy_vehicle_ids', $this->busyVehicleIds($b));
+                }
+            });
+        }
+
         return Inertia::render('Bookings/Index', [
             'bookings' => $bookings,
-            'filters' => ['status' => $status],
+            'filters' => ['status' => $status, 'q' => $search],
             'statuses' => Booking::STATUSES,
+            'counts' => $visible()->selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status'),
+            'vehicles' => $user->isAdmin() ? $this->assignableVehicles() : [],
         ]);
     }
 
-    public function create(): Response
+    /** IDs of vehicles already on an approved trip that overlaps this booking. */
+    private function busyVehicleIds(Booking $booking): array
     {
-        return Inertia::render('Bookings/Create');
+        return Booking::overlapping($booking->departure_at, $booking->return_at)
+            ->whereKeyNot($booking->id)
+            ->whereNotNull('vehicle_id')
+            ->pluck('vehicle_id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()->values()->all();
     }
 
-    public function store(Request $request): RedirectResponse
+    private function assignableVehicles()
     {
-        $data = $request->validate([
-            'purpose' => ['required', 'string', 'max:255'],
-            'destination' => ['required', 'string', 'max:255'],
-            'passenger_count' => ['required', 'integer', 'min:1', 'max:50'],
-            'passengers' => ['nullable', 'string', 'max:2000'],
-            'departure_at' => ['required', 'date', 'after:now'],
-            'return_at' => ['required', 'date', 'after:departure_at'],
-        ]);
-
-        $booking = $request->user()->bookings()->create($data + ['status' => 'pending']);
-
-        return redirect()->route('bookings.show', $booking)
-            ->with('success', 'Trip request submitted. Please wait for Motorpool approval.');
+        return Vehicle::where('status', 'available')->orderBy('name')
+            ->get(['id', 'name', 'plate_number', 'type', 'capacity']);
     }
 
     public function show(Request $request, Booking $booking): Response
@@ -61,22 +78,12 @@ class BookingController extends Controller
         $user = $request->user();
         abort_unless($user->isAdmin() || $booking->user_id == $user->id, 403);
 
-        $booking->load(['user:id,name,email,office,position', 'vehicle', 'approver:id,name']);
+        $booking->load(['vehicle', 'approver:id,name']);
 
         $vehicles = [];
         if ($user->isAdmin() && $booking->status === 'pending') {
-            // In-service vehicles, flagged when they already have an overlapping approved trip.
-            $busy = Booking::overlapping($booking->departure_at, $booking->return_at)
-                ->whereNotNull('vehicle_id')
-                ->pluck('vehicle_id')
-                ->all();
-
-            $vehicles = Vehicle::where('status', 'available')->orderBy('name')->get()
-                ->map(fn (Vehicle $v) => [
-                    'id' => $v->id,
-                    'label' => "{$v->name} ({$v->plate_number}) - {$v->capacity} seats",
-                    'busy' => in_array($v->id, $busy),
-                ]);
+            $booking->setAttribute('busy_vehicle_ids', $this->busyVehicleIds($booking));
+            $vehicles = $this->assignableVehicles();
         }
 
         return Inertia::render('Bookings/Show', [
